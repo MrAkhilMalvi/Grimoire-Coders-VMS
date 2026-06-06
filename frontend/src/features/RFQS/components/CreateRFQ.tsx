@@ -1,41 +1,53 @@
-import { useState } from "react";
-import { Plus, Trash2, Calendar, HardDriveUpload, Check, ArrowRight, ArrowLeft, Send, Save } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Plus,
+  Trash2,
+  HardDriveUpload,
+  Check,
+  ArrowRight,
+  ArrowLeft,
+  Send,
+  Save,
+} from "lucide-react";
 import toast from "react-hot-toast";
 import { Label } from "@/shared/components/ui/label";
-import { RFQ, RFQLineItem } from "../types/rfq.types";
-import { rfqService } from "../services/rfqService";
-
+import { getVendors } from "@/features/VENDORS/services/vendorService";
+import { addRFQ, assignVendorToRFQ } from "../services/rfqService";
 
 export default function CreateRFQScreen() {
-  // Stepper state (1: Details, 2: Items, 3: Assignment & Review)
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
 
   // Form State parameters
   const [title, setTitle] = useState("Office Furniture Procurement Q3");
   const [category, setCategory] = useState("Furniture");
   const [deadline, setDeadline] = useState("2026-06-15");
-  const [description, setDescription] = useState("Ergonomic chairs and standing desks for 2nd floor");
+  const [vendors, setVendors] = useState<any[]>([]);
+  const [assignedVendors, setAssignedVendors] = useState<string[]>([]);
+  const [description, setDescription] = useState(
+    "Ergonomic chairs and standing desks for 2nd floor",
+  );
 
   // Dynamic state arrays for Line Items
-  const [lineItems, setLineItems] = useState<RFQLineItem[]>([
-    { id: "li-1", item: "Ergonomic Chairs", qty: 15, unit: "NOS" },
-    { id: "li-2", item: "Standing Desks", qty: 5, unit: "NOS" },
+  const [lineItems, setLineItems] = useState([
+    { id: "", item: "", qty: 0, unit: "" },
   ]);
 
-  // Dynamic state arrays for Assigned Vendors
-  const [assignedVendors, setAssignedVendors] = useState<string[]>([
-    "Infra Supplying Pvt Ltd",
-    "Tech Core LTD",
-  ]);
+  useEffect(() => {
+    fetchVendors();
+  }, []);
 
-  // Options for mock dynamic additions
-  const availableVendors = [
-    "Infra Supplying Pvt Ltd",
-    "Tech Core LTD",
-    "FastLog Transport Co.",
-    "Global Woodworks",
-    "Task Desks LTD",
-  ];
+  const fetchVendors = async () => {
+    try {
+      const response = await getVendors();
+      console.log(response.data);
+
+      if (response?.success) {
+        setVendors(response.data || []);
+      }
+    } catch (error) {
+      toast.error("Failed to load vendors");
+    }
+  };
 
   // Step 1 Validation & Next
   const handleNextToItems = () => {
@@ -52,9 +64,11 @@ export default function CreateRFQScreen() {
       toast.error("Please specify at least one line item.");
       return;
     }
-    const emptyItems = lineItems.some(li => !li.item.trim() || li.qty <= 0);
+    const emptyItems = lineItems.some((li) => !li.item.trim() || li.qty <= 0);
     if (emptyItems) {
-      toast.error("Please ensure all line items have valid descriptions and quantities.");
+      toast.error(
+        "Please ensure all line items have valid descriptions and quantities.",
+      );
       return;
     }
     setCurrentStep(3);
@@ -64,61 +78,76 @@ export default function CreateRFQScreen() {
   const handleAddLineItem = () => {
     setLineItems([
       ...lineItems,
-      { id: `li-${Date.now()}`, item: "", qty: 1, unit: "NOS" }
+      { id: `li-${Date.now()}`, item: "", qty: 1, unit: "NOS" },
     ]);
   };
 
-  const handleUpdateLineItem = (id: string, field: keyof RFQLineItem, value: any) => {
+  const handleUpdateLineItem = (
+    id: string,
+    field: keyof any,
+    value: any,
+  ) => {
     setLineItems(
-      lineItems.map(item => (item.id === id ? { ...item, [field]: value } : item))
+      lineItems.map((item) =>
+        item.id === id ? { ...item, [field]: value } : item,
+      ),
     );
   };
 
   const handleRemoveLineItem = (id: string) => {
-    setLineItems(lineItems.filter(item => item.id !== id));
+    setLineItems(lineItems.filter((item) => item.id !== id));
   };
 
-  // Vendor Assignment Handlers
-  const handleToggleVendor = (vendorName: string) => {
-    if (assignedVendors.includes(vendorName)) {
-      setAssignedVendors(assignedVendors.filter(v => v !== vendorName));
+  const handleToggleVendor = (vendorId: string, vendorName: string) => {
+    if (assignedVendors.includes(vendorId)) {
+      setAssignedVendors(assignedVendors.filter((v) => v !== vendorId));
+
       toast.success(`Removed ${vendorName}`);
     } else {
-      setAssignedVendors([...assignedVendors, vendorName]);
+      setAssignedVendors([...assignedVendors, vendorId]);
+
       toast.success(`Assigned ${vendorName}`);
     }
   };
-
-  // Final Publish Handler
-  const handleSaveRFQ = (status: "Draft" | "Published") => {
-    const rfqPayload: RFQ = {
-      id: `rfq-${Date.now()}`,
-      title,
-      category,
-      deadline,
-      description,
-      lineItems,
-      assignedVendors,
-      status,
-      createdAt: new Date().toISOString(),
-    };
-
+  const handleSaveRFQ = async () => {
     try {
-      rfqService.saveRFQ(rfqPayload);
-      if (status === "Published") {
-        toast.success("RFQ published & invitations dispatched to vendors!");
-      } else {
-        toast.success("RFQ successfully saved as Draft.");
+      const payload = {
+        title,
+        description,
+        deadline,
+        attachment_url: "",
+        items: lineItems.map((item) => ({
+          item_name: item.item,
+          quantity: item.qty,
+          unit: item.unit,
+        })),
+      };
+
+      const response = await addRFQ(payload);
+
+      if (!response?.success) {
+        throw new Error(response?.message);
       }
+
+      console.log(response.rfq_id);
       
-      // Reset wizard to initial values
+
+      const rfqId = response.rfq_id;
+
+await assignVendorToRFQ({
+  rfq_id: rfqId,
+  vendor_id: assignedVendors,
+});
+
+      toast.success("RFQ Created Successfully");
+
       setCurrentStep(1);
       setTitle("");
       setDescription("");
       setLineItems([]);
       setAssignedVendors([]);
-    } catch {
-      toast.error("An error occurred while saving the RFQ.");
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to create RFQ");
     }
   };
 
@@ -126,8 +155,12 @@ export default function CreateRFQScreen() {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-3xl font-bold tracking-tight text-white">Create RFQ</h1>
-        <p className="text-zinc-400 text-sm mt-1">Initiate structured procurement request workflows</p>
+        <h1 className="text-3xl font-bold tracking-tight text-white">
+          Create RFQ
+        </h1>
+        <p className="text-zinc-400 text-sm mt-1">
+          Initiate structured procurement request workflows
+        </p>
       </div>
 
       {/* Progress Stepper Wizard (Interactive Tracker) */}
@@ -142,16 +175,20 @@ export default function CreateRFQScreen() {
               onClick={() => setCurrentStep(step)}
               className="flex flex-col items-center z-10 focus:outline-none disabled:cursor-not-allowed"
             >
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
-                currentStep >= step 
-                  ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white ring-4 ring-indigo-500/10" 
-                  : "bg-zinc-950 border border-zinc-800 text-zinc-500"
-              }`}>
+              <div
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
+                  currentStep >= step
+                    ? "bg-gradient-to-r from-indigo-500 to-violet-500 text-white ring-4 ring-indigo-500/10"
+                    : "bg-zinc-950 border border-zinc-800 text-zinc-500"
+                }`}
+              >
                 {currentStep > step ? <Check className="w-4 h-4" /> : step}
               </div>
-              <span className={`text-[10px] uppercase font-bold mt-2 tracking-wider transition-colors ${
-                currentStep === step ? "text-indigo-400" : "text-zinc-500"
-              }`}>
+              <span
+                className={`text-[10px] uppercase font-bold mt-2 tracking-wider transition-colors ${
+                  currentStep === step ? "text-indigo-400" : "text-zinc-500"
+                }`}
+              >
                 {step === 1 ? "Details" : step === 2 ? "Items" : "Vendors"}
               </span>
             </button>
@@ -164,10 +201,17 @@ export default function CreateRFQScreen() {
         {/* --- STEP 1: DETAILS STATE --- */}
         {currentStep === 1 && (
           <div className="bg-zinc-900/40 border border-zinc-800/80 p-6 rounded-2xl backdrop-blur-md space-y-4 shadow-lg">
-            <h3 className="text-sm uppercase tracking-wider text-zinc-300 font-semibold mb-2">Step 1: General Specifications</h3>
+            <h3 className="text-sm uppercase tracking-wider text-zinc-300 font-semibold mb-2">
+              Step 1: General Specifications
+            </h3>
 
             <div className="space-y-1.5">
-              <Label htmlFor="rfqTitle" className="text-gray-400 text-xs font-medium uppercase tracking-wider">RFQ Title</Label>
+              <Label
+                htmlFor="rfqTitle"
+                className="text-gray-400 text-xs font-medium uppercase tracking-wider"
+              >
+                RFQ Title
+              </Label>
               <input
                 id="rfqTitle"
                 type="text"
@@ -181,7 +225,12 @@ export default function CreateRFQScreen() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="category" className="text-gray-400 text-xs font-medium uppercase tracking-wider">Category</Label>
+                <Label
+                  htmlFor="category"
+                  className="text-gray-400 text-xs font-medium uppercase tracking-wider"
+                >
+                  Category
+                </Label>
                 <select
                   id="category"
                   value={category}
@@ -195,7 +244,12 @@ export default function CreateRFQScreen() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="deadline" className="text-gray-400 text-xs font-medium uppercase tracking-wider">Submission Deadline</Label>
+                <Label
+                  htmlFor="deadline"
+                  className="text-gray-400 text-xs font-medium uppercase tracking-wider"
+                >
+                  Submission Deadline
+                </Label>
                 <input
                   id="deadline"
                   type="date"
@@ -208,7 +262,12 @@ export default function CreateRFQScreen() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="description" className="text-gray-400 text-xs font-medium uppercase tracking-wider">Project Scope / Description</Label>
+              <Label
+                htmlFor="description"
+                className="text-gray-400 text-xs font-medium uppercase tracking-wider"
+              >
+                Project Scope / Description
+              </Label>
               <textarea
                 id="description"
                 rows={4}
@@ -236,8 +295,12 @@ export default function CreateRFQScreen() {
           <div className="bg-zinc-900/40 border border-zinc-800/80 p-6 rounded-2xl backdrop-blur-md space-y-6 shadow-lg">
             <div className="flex justify-between items-center">
               <div>
-                <h3 className="text-sm uppercase tracking-wider text-zinc-300 font-semibold">Step 2: Line Items</h3>
-                <p className="text-xs text-zinc-500">Define parts, materials, or services needed</p>
+                <h3 className="text-sm uppercase tracking-wider text-zinc-300 font-semibold">
+                  Step 2: Line Items
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Define parts, materials, or services needed
+                </p>
               </div>
               <button
                 type="button"
@@ -251,31 +314,46 @@ export default function CreateRFQScreen() {
             <div className="space-y-3">
               {lineItems.length > 0 ? (
                 lineItems.map((li, index) => (
-                  <div key={li.id} className="flex flex-col sm:flex-row gap-3 items-center bg-zinc-950/60 p-3 rounded-xl border border-zinc-800/50">
+                  <div
+                    key={li.id}
+                    className="flex flex-col sm:flex-row gap-3 items-center bg-zinc-950/60 p-3 rounded-xl border border-zinc-800/50"
+                  >
                     <div className="flex-1 w-full space-y-1">
                       <input
                         type="text"
                         placeholder="Item specification description..."
                         value={li.item}
-                        onChange={(e) => handleUpdateLineItem(li.id, "item", e.target.value)}
+                        onChange={(e) =>
+                          handleUpdateLineItem(li.id, "item", e.target.value)
+                        }
                         className="w-full bg-transparent text-sm text-zinc-200 border-none focus:outline-none placeholder-zinc-600"
                       />
                     </div>
-                    
+
                     <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-between sm:justify-start">
                       <div className="flex items-center gap-1 bg-zinc-900/50 border border-zinc-800 rounded-lg px-2 py-1">
-                        <span className="text-[10px] text-zinc-500 font-semibold uppercase mr-1">Qty:</span>
+                        <span className="text-[10px] text-zinc-500 font-semibold uppercase mr-1">
+                          Qty:
+                        </span>
                         <input
                           type="number"
                           value={li.qty}
-                          onChange={(e) => handleUpdateLineItem(li.id, "qty", parseInt(e.target.value) || 0)}
+                          onChange={(e) =>
+                            handleUpdateLineItem(
+                              li.id,
+                              "qty",
+                              parseInt(e.target.value) || 0,
+                            )
+                          }
                           className="w-12 bg-transparent text-xs text-zinc-200 border-none focus:outline-none text-center font-mono"
                         />
                       </div>
 
                       <select
                         value={li.unit}
-                        onChange={(e) => handleUpdateLineItem(li.id, "unit", e.target.value)}
+                        onChange={(e) =>
+                          handleUpdateLineItem(li.id, "unit", e.target.value)
+                        }
                         className="bg-zinc-900/50 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-300 focus:outline-none"
                       >
                         <option value="NOS">NOS</option>
@@ -325,26 +403,32 @@ export default function CreateRFQScreen() {
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
             {/* Assignment Form (7 Columns) */}
             <div className="md:col-span-7 bg-zinc-900/40 border border-zinc-800/80 p-6 rounded-2xl backdrop-blur-md space-y-6 shadow-lg">
-              <h3 className="text-sm uppercase tracking-wider text-zinc-300 font-semibold mb-2">Step 3: Assign Vendors &amp; Attachments</h3>
+              <h3 className="text-sm uppercase tracking-wider text-zinc-300 font-semibold mb-2">
+                Step 3: Assign Vendors &amp; Attachments
+              </h3>
 
               {/* Vendor Selector Badges */}
               <div className="space-y-3">
-                <label className="text-zinc-400 text-xs font-semibold uppercase tracking-wider block">Invite Suppliers to Bid</label>
+                <label className="text-zinc-400 text-xs font-semibold uppercase tracking-wider block">
+                  Invite Suppliers to Bid
+                </label>
                 <div className="flex flex-wrap gap-2">
-                  {availableVendors.map((vendor) => {
-                    const isSelected = assignedVendors.includes(vendor);
+                  {vendors.map((vendor) => {
+                    const isSelected = assignedVendors.includes(vendor.id);
                     return (
                       <button
-                        key={vendor}
+                        key={vendor.id}
                         type="button"
-                        onClick={() => handleToggleVendor(vendor)}
+                        onClick={() =>
+                          handleToggleVendor(vendor.id, vendor.company_name)
+                        }
                         className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
                           isSelected
                             ? "bg-indigo-500/10 border-indigo-500/30 text-indigo-400"
                             : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700"
                         }`}
                       >
-                        {vendor}
+                        {vendor.company_name}
                       </button>
                     );
                   })}
@@ -353,11 +437,17 @@ export default function CreateRFQScreen() {
 
               {/* Attachments Section */}
               <div className="space-y-3">
-                <label className="text-zinc-400 text-xs font-semibold uppercase tracking-wider block">Reference Documents</label>
+                <label className="text-zinc-400 text-xs font-semibold uppercase tracking-wider block">
+                  Reference Documents
+                </label>
                 <div className="border border-dashed border-zinc-800 bg-zinc-950/20 hover:bg-zinc-950/40 rounded-xl p-5 flex flex-col items-center justify-center text-center cursor-pointer transition-colors group">
                   <HardDriveUpload className="w-6 h-6 text-zinc-500 group-hover:text-indigo-400 transition-colors mb-2" />
-                  <p className="text-xs text-zinc-300 font-medium">Drag &amp; drop files or specifications</p>
-                  <p className="text-[10px] text-zinc-500 mt-0.5">or click to upload attachments</p>
+                  <p className="text-xs text-zinc-300 font-medium">
+                    Drag &amp; drop files or specifications
+                  </p>
+                  <p className="text-[10px] text-zinc-500 mt-0.5">
+                    or click to upload attachments
+                  </p>
                 </div>
               </div>
 
@@ -373,17 +463,10 @@ export default function CreateRFQScreen() {
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => handleSaveRFQ("Published")}
+                    onClick={handleSaveRFQ}
                     className="px-4 py-2.5 text-xs font-bold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white rounded-xl shadow-md flex items-center gap-1.5 transition-all"
                   >
                     <Send className="w-3.5 h-3.5" /> Publish RFQ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSaveRFQ("Draft")}
-                    className="px-4 py-2.5 text-xs font-bold bg-zinc-950 border border-zinc-800 text-zinc-300 hover:text-white rounded-xl transition-all flex items-center gap-1.5"
-                  >
-                    <Save className="w-3.5 h-3.5" /> Save Draft
                   </button>
                 </div>
               </div>
@@ -391,48 +474,81 @@ export default function CreateRFQScreen() {
 
             {/* Review Summary (5 Columns) */}
             <div className="md:col-span-5 bg-zinc-900/40 border border-zinc-800 p-6 rounded-2xl backdrop-blur-md space-y-4 shadow-lg text-xs">
-              <h3 className="text-xs uppercase tracking-wider text-zinc-300 font-bold mb-2">Review Summary</h3>
-              
+              <h3 className="text-xs uppercase tracking-wider text-zinc-300 font-bold mb-2">
+                Review Summary
+              </h3>
+
               <div className="space-y-4 divide-y divide-zinc-850">
                 <div className="space-y-1">
-                  <span className="text-zinc-500 uppercase font-semibold text-[10px]">RFQ Title</span>
-                  <p className="font-bold text-zinc-100 text-sm leading-tight mt-0.5">{title}</p>
+                  <span className="text-zinc-500 uppercase font-semibold text-[10px]">
+                    RFQ Title
+                  </span>
+                  <p className="font-bold text-zinc-100 text-sm leading-tight mt-0.5">
+                    {title}
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-4 pt-3">
                   <div>
-                    <span className="text-zinc-500 uppercase font-semibold text-[10px]">Category</span>
-                    <p className="font-semibold text-zinc-300 mt-0.5">{category}</p>
+                    <span className="text-zinc-500 uppercase font-semibold text-[10px]">
+                      Category
+                    </span>
+                    <p className="font-semibold text-zinc-300 mt-0.5">
+                      {category}
+                    </p>
                   </div>
                   <div>
-                    <span className="text-zinc-500 uppercase font-semibold text-[10px]">Deadline</span>
-                    <p className="font-semibold text-rose-400 font-mono mt-0.5">{deadline}</p>
+                    <span className="text-zinc-500 uppercase font-semibold text-[10px]">
+                      Deadline
+                    </span>
+                    <p className="font-semibold text-rose-400 font-mono mt-0.5">
+                      {deadline}
+                    </p>
                   </div>
                 </div>
 
                 <div className="space-y-1.5 pt-3">
-                  <span className="text-zinc-500 uppercase font-semibold text-[10px]">Line Items ({lineItems.length})</span>
+                  <span className="text-zinc-500 uppercase font-semibold text-[10px]">
+                    Line Items ({lineItems.length})
+                  </span>
                   <div className="max-h-24 overflow-y-auto space-y-1.5 pr-1 font-medium text-zinc-300">
                     {lineItems.map((li) => (
-                      <div key={li.id} className="flex justify-between items-center">
-                        <span className="truncate max-w-[150px]">{li.item || "Unspecified"}</span>
-                        <span className="font-mono text-[11px] text-indigo-400">{li.qty} {li.unit}</span>
+                      <div
+                        key={li.id}
+                        className="flex justify-between items-center"
+                      >
+                        <span className="truncate max-w-[150px]">
+                          {li.item || "Unspecified"}
+                        </span>
+                        <span className="font-mono text-[11px] text-indigo-400">
+                          {li.qty} {li.unit}
+                        </span>
                       </div>
                     ))}
                   </div>
                 </div>
 
                 <div className="space-y-1.5 pt-3">
-                  <span className="text-zinc-500 uppercase font-semibold text-[10px]">Assigned Suppliers ({assignedVendors.length})</span>
+                  <span className="text-zinc-500 uppercase font-semibold text-[10px]">
+                    Assigned Suppliers ({assignedVendors.length})
+                  </span>
                   <div className="flex flex-wrap gap-1">
                     {assignedVendors.length > 0 ? (
-                      assignedVendors.map((vendor) => (
-                        <span key={vendor} className="px-2 py-0.5 bg-zinc-950 border border-zinc-800 rounded-md text-[10px] text-zinc-400">
-                          {vendor}
-                        </span>
-                      ))
+                      assignedVendors.map((vendorId) => {
+                        const v = vendors.find((x) => x.id === vendorId);
+                        return (
+                          <span
+                            key={vendorId}
+                            className="px-2 py-0.5 bg-zinc-950 border border-zinc-800 rounded-md text-[10px] text-zinc-400"
+                          >
+                            {v?.company_name ?? vendorId}
+                          </span>
+                        );
+                      })
                     ) : (
-                      <span className="text-zinc-500 italic">No suppliers assigned</span>
+                      <span className="text-zinc-500 italic">
+                        No suppliers assigned
+                      </span>
                     )}
                   </div>
                 </div>

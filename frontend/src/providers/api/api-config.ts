@@ -23,13 +23,27 @@ export const ENDPOINTS = {
     vendorUpdate: `/vendor/update`,
     vendorById: `/vendor/get/id`,
     vendorStatus: `/vendor/change/status`,
-    categoryList:`/vendor/category/list`,
-  }
+    categoryList: `/vendor/category/list`,
+  },
 
+  rfq: {
+    add: "rfq/add",
+    update: "rfq/update",
+    assignVendor: "rfq/assign/vendor",
+    list: "rfq/list",
+    details: "rfq/details",
+  },
+
+  approvals: {
+    approve: "/approvals/approve",
+    reject: "/approvals/reject",
+    history: "/approvals/history",
+  },
+
+  quotation: {
+  submit: "/quotations/submit",
+  update: "/quotations/update",
+  vendorList: "/quotations/vendor/list",
+  compare: "/quotations/compare",
+},
 };
-
-
-
-
-
-

@@ -1,24 +1,81 @@
-import { RFQ } from "../types/rfq.types";
 
+import axiosInstance from "@/providers/axios/axiosInstance";
+import {
+  AddRFQPayload,
+  UpdateRFQPayload,
+  AssignVendorPayload,
+  RFQDetailsPayload,
+} from "../types/rfq.types";
+import { ENDPOINTS } from "@/providers/api/api-config";
 
-const LOCAL_STORAGE_KEY = "vendor_bridge_rfqs";
+export const addRFQ = async (
+  payload: AddRFQPayload
+) => {
+  try {
+    const response = await axiosInstance.post(
+      ENDPOINTS.rfq.add,
+      payload
+    );
 
-export const rfqService = {
-  getRFQs: (): RFQ[] => {
-    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-    return stored ? JSON.parse(stored) : [];
-  },
-  
-  saveRFQ: (rfq: RFQ): void => {
-    const rfqs = rfqService.getRFQs();
-    const index = rfqs.findIndex((r) => r.id === rfq.id);
-    
-    if (index !== -1) {
-      rfqs[index] = rfq;
-    } else {
-      rfqs.unshift(rfq);
-    }
-    
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(rfqs));
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
+
+export const updateRFQ = async (
+  payload: UpdateRFQPayload
+) => {
+  try {
+    const response = await axiosInstance.post(
+      ENDPOINTS.rfq.update,
+      payload
+    );
+
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
+
+export const assignVendorToRFQ = async (
+  payload: AssignVendorPayload
+) => {
+  try {
+    const response = await axiosInstance.post(
+      ENDPOINTS.rfq.assignVendor,
+      payload
+    );
+
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
+
+export const getRFQList = async () => {
+  try {
+    const response = await axiosInstance.get(
+      ENDPOINTS.rfq.list
+    );
+
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
+
+export const getRFQDetails = async (
+  payload: RFQDetailsPayload
+) => {
+  try {
+    const response = await axiosInstance.post(
+      ENDPOINTS.rfq.details,
+      payload
+    );
+
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
   }
 };

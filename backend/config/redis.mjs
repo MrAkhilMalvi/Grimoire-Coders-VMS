@@ -1,15 +1,14 @@
 // redisClient.js
 import { createClient } from 'redis';
 import config from 'config';
-// import dotenv from "dotenv";
-// dotenv.config();
+import dotenv from "dotenv";
 
 const redisClient = createClient({
   socket: {
     // host: process.env.REDIS_HOST,
     // port: process.env.REDIS_PORT,
-    host: "192.168.0.65",//config.get('App.redis.host'),
-    port: "6379"//config.get('App.redis.port'),
+    host: process.env.REDIS_HOST,//config.get('App.redis.host'),
+    port: process.env.REDIS_PORT,//config.get('App.redis.port'),
   },
 });
 

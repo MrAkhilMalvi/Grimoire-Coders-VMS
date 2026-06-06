@@ -1,0 +1,2057 @@
+--
+-- PostgreSQL database dump
+--
+
+-- Dumped from database version 16.3 (Debian 16.3-1.pgdg120+1)
+-- Dumped by pg_dump version 16.8
+
+-- Started on 2026-06-06 12:14:51 UTC
+
+SET statement_timeout = 0;
+SET lock_timeout = 0;
+SET idle_in_transaction_session_timeout = 0;
+SET client_encoding = 'UTF8';
+SET standard_conforming_strings = on;
+SELECT pg_catalog.set_config('search_path', '', false);
+SET check_function_bodies = false;
+SET xmloption = content;
+SET client_min_messages = warning;
+SET row_security = off;
+
+--
+-- TOC entry 262 (class 1255 OID 128714)
+-- Name: approve_quotation(uuid, uuid, text); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.approve_quotation(in_quotation_id uuid, in_approver_id uuid, in_remarks text) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    INSERT INTO approvals(
+        rfq_id, quotation_id, approver_id,
+        action, remarks, approved_at, status
+    )
+    SELECT
+        rfq_id,
+        id,
+        in_approver_id,
+        'APPROVED',
+        in_remarks,
+        now(),
+        'APPROVED'
+    FROM quotations
+    WHERE id = in_quotation_id;
+
+    UPDATE quotations
+    SET status = 'APPROVED'
+    WHERE id = in_quotation_id;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.approve_quotation(in_quotation_id uuid, in_approver_id uuid, in_remarks text) OWNER TO postgres;
+
+--
+-- TOC entry 257 (class 1255 OID 128709)
+-- Name: assign_vendor_to_rfq(uuid, uuid[]); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.assign_vendor_to_rfq(in_rfq_id uuid, in_vendor_ids uuid[]) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO rfq_vendor_assignments (rfq_id, vendor_id, status)
+    SELECT
+        in_rfq_id,
+        unnest(in_vendor_ids),
+        'INVITED';
+END;
+$$;
+
+
+ALTER FUNCTION public.assign_vendor_to_rfq(in_rfq_id uuid, in_vendor_ids uuid[]) OWNER TO postgres;
+
+--
+-- TOC entry 254 (class 1255 OID 128683)
+-- Name: auth_register(character varying, character varying, character varying, character varying, character varying, text); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.auth_register(in_role_code character varying, in_first_name character varying, in_last_name character varying, in_email character varying, in_phone character varying, in_password_hash text) RETURNS TABLE(success boolean, message text, user_id uuid, role_code character varying, first_name character varying, last_name character varying, email character varying, phone character varying)
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_user_id uuid;
+BEGIN
+
+    IF EXISTS (
+        SELECT 1
+        FROM users
+        WHERE LOWER(users.email) = LOWER(in_email)
+    ) THEN
+        RETURN QUERY
+        SELECT
+            false,
+            'Email already registered',
+            NULL::uuid,
+            NULL::varchar,
+            NULL::varchar,
+            NULL::varchar,
+            NULL::varchar,
+            NULL::varchar;
+        RETURN;
+    END IF;
+
+    INSERT INTO users (
+        role_code,
+        first_name,
+        last_name,
+        email,
+        phone,
+        password_hash
+    )
+    VALUES (
+        in_role_code,
+        in_first_name,
+        in_last_name,
+        LOWER(in_email),
+        in_phone,
+        in_password_hash
+    )
+    RETURNING id
+    INTO v_user_id;
+
+    RETURN QUERY
+    SELECT
+    true,
+    'Registration successful'::text,
+    v_user_id,
+    in_role_code::varchar,
+    in_first_name::varchar,
+    in_last_name::varchar,
+    LOWER(in_email)::varchar,
+    in_phone::varchar;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.auth_register(in_role_code character varying, in_first_name character varying, in_last_name character varying, in_email character varying, in_phone character varying, in_password_hash text) OWNER TO postgres;
+
+--
+-- TOC entry 233 (class 1255 OID 128685)
+-- Name: auth_user_login(character varying); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.auth_user_login(_email_or_phone character varying) RETURNS TABLE(user_id uuid, role_code character varying, first_name character varying, last_name character varying, user_email character varying, user_phone character varying, password_hash text, is_active boolean)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        u.id,
+        u.role_code,
+        u.first_name,
+        u.last_name,
+        u.email,
+        u.phone,
+        u.password_hash,
+        u.is_active
+    FROM users u
+    WHERE
+        LOWER(u.email) = LOWER(_email_or_phone)
+        OR u.phone = _email_or_phone;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Invalid email or phone number';
+    END IF;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.auth_user_login(_email_or_phone character varying) OWNER TO postgres;
+
+--
+-- TOC entry 279 (class 1255 OID 128732)
+-- Name: change_vendor_status(uuid, boolean); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.change_vendor_status(in_vendor_id uuid, in_status boolean) RETURNS TABLE(success boolean, message text)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    IF NOT EXISTS (SELECT 1 FROM vendors WHERE id = in_vendor_id) THEN
+        RETURN QUERY SELECT false, 'Vendor not found';
+        RETURN;
+    END IF;
+
+    UPDATE vendors
+    SET status = in_status,
+        updated_at = now()
+    WHERE id = in_vendor_id;
+
+    RETURN QUERY SELECT true, 'Vendor status updated successfully';
+
+END;
+$$;
+
+
+ALTER FUNCTION public.change_vendor_status(in_vendor_id uuid, in_status boolean) OWNER TO postgres;
+
+--
+-- TOC entry 232 (class 1255 OID 128682)
+-- Name: check_user_exists(character varying, character varying); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.check_user_exists(p_email character varying, p_mobile character varying) RETURNS boolean
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    exists_count INTEGER;
+BEGIN
+    SELECT COUNT(*) INTO exists_count
+    FROM users
+    WHERE email = p_email 
+       OR phone = p_mobile;
+
+    IF exists_count > 0 THEN
+        RETURN TRUE;   -- user exists
+    ELSE
+        RETURN FALSE;  -- user not exists
+    END IF;
+END;
+$$;
+
+
+ALTER FUNCTION public.check_user_exists(p_email character varying, p_mobile character varying) OWNER TO postgres;
+
+--
+-- TOC entry 261 (class 1255 OID 128713)
+-- Name: compare_quotations(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.compare_quotations(in_rfq_id uuid) RETURNS TABLE(quotation_id uuid, vendor_id uuid, total_amount numeric, delivery_days integer, rating numeric)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        q.id,
+        q.vendor_id,
+        q.total_amount,
+        q.delivery_days,
+        v.rating
+    FROM quotations q
+    JOIN vendors v ON v.id = q.vendor_id
+    WHERE q.rfq_id = in_rfq_id
+    ORDER BY q.total_amount ASC;
+END;
+$$;
+
+
+ALTER FUNCTION public.compare_quotations(in_rfq_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 256 (class 1255 OID 128708)
+-- Name: create_rfq(character varying, text, timestamp without time zone, text, uuid, jsonb); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.create_rfq(in_title character varying, in_description text, in_deadline timestamp without time zone, in_attachment_url text, in_created_by uuid, in_items jsonb) RETURNS uuid
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_rfq_id UUID;
+    v_rfq_number VARCHAR;
+BEGIN
+
+    v_rfq_id := gen_random_uuid();
+    v_rfq_number := 'RFQ-' || to_char(now(), 'YYYYMMDDHH24MISS');
+
+    INSERT INTO rfqs (
+        id, rfq_number, title, description,
+        deadline_at, attachment_url, status, created_by
+    )
+    VALUES (
+        v_rfq_id, v_rfq_number, in_title, in_description,
+        in_deadline, in_attachment_url, 'DRAFT', in_created_by
+    );
+
+    -- RFQ Items
+    INSERT INTO rfq_items (rfq_id, item_name, item_description, quantity, unit)
+    SELECT
+        v_rfq_id,
+        value->>'item_name',
+        value->>'item_description',
+        (value->>'quantity')::NUMERIC,
+        value->>'unit'
+    FROM jsonb_array_elements(in_items);
+
+    RETURN v_rfq_id;
+END;
+$$;
+
+
+ALTER FUNCTION public.create_rfq(in_title character varying, in_description text, in_deadline timestamp without time zone, in_attachment_url text, in_created_by uuid, in_items jsonb) OWNER TO postgres;
+
+--
+-- TOC entry 269 (class 1255 OID 128693)
+-- Name: create_vendor(uuid, character varying, character varying, character varying, character varying, character varying, text, character varying, character varying, character varying); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.create_vendor(in_category_id uuid, in_company_name character varying, in_gst_number character varying, in_contact_person character varying, in_email character varying, in_phone character varying, in_address text, in_city character varying, in_state character varying, in_country character varying) RETURNS TABLE(success boolean, message text, vendor_id uuid)
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_vendor_id uuid;
+BEGIN
+
+    -- duplicate email check
+    IF EXISTS (
+        SELECT 1
+        FROM vendors
+        WHERE LOWER(email) = LOWER(in_email)
+    ) THEN
+        RETURN QUERY
+        SELECT false, 'Vendor email already exists', NULL::uuid AS vendor_id;
+        RETURN;
+    END IF;
+
+    -- insert vendor
+    INSERT INTO vendors (
+        category_id,
+        company_name,
+        gst_number,
+        contact_person,
+        email,
+        phone,
+        address,
+        city,
+        state,
+        country
+    )
+    VALUES (
+        in_category_id,
+        in_company_name,
+        in_gst_number,
+        in_contact_person,
+        LOWER(in_email),
+        in_phone,
+        in_address,
+        in_city,
+        in_state,
+        in_country
+    )
+    RETURNING id INTO v_vendor_id;
+
+    RETURN QUERY
+    SELECT true, 'Vendor created successfully', v_vendor_id;
+
+EXCEPTION
+    WHEN OTHERS THEN
+        RETURN QUERY
+        SELECT false, SQLERRM, NULL::uuid;
+END;
+$$;
+
+
+ALTER FUNCTION public.create_vendor(in_category_id uuid, in_company_name character varying, in_gst_number character varying, in_contact_person character varying, in_email character varying, in_phone character varying, in_address text, in_city character varying, in_state character varying, in_country character varying) OWNER TO postgres;
+
+--
+-- TOC entry 240 (class 1255 OID 128702)
+-- Name: delete_vendor_category(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.delete_vendor_category(in_category_id uuid) RETURNS TABLE(success boolean, message text)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    IF NOT EXISTS (
+        SELECT 1 FROM vendor_categories WHERE id = in_category_id
+    ) THEN
+        RETURN QUERY SELECT false, 'Category not found';
+        RETURN;
+    END IF;
+
+    UPDATE vendor_categories
+    SET status = 'INACTIVE',
+        updated_at = NOW()
+    WHERE id = in_category_id;
+
+    RETURN QUERY SELECT true, 'Category deleted successfully';
+END;
+$$;
+
+
+ALTER FUNCTION public.delete_vendor_category(in_category_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 266 (class 1255 OID 128717)
+-- Name: generate_invoice(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.generate_invoice(in_po_id uuid) RETURNS uuid
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_invoice_id UUID;
+    v_sub NUMERIC;
+    v_tax NUMERIC;
+BEGIN
+
+    v_invoice_id := gen_random_uuid();
+
+    SELECT total_amount INTO v_sub
+    FROM purchase_orders
+    WHERE id = in_po_id;
+
+    v_tax := v_sub * 0.18;
+
+    INSERT INTO invoices(
+        id, invoice_number, po_id, vendor_id,
+        subtotal, tax_amount, grand_total, status
+    )
+    SELECT
+        v_invoice_id,
+        'INV-' || to_char(now(), 'YYYYMMDDHH24MISS'),
+        id,
+        vendor_id,
+        v_sub,
+        v_tax,
+        v_sub + v_tax,
+        'CREATED'
+    FROM purchase_orders
+    WHERE id = in_po_id;
+
+    INSERT INTO invoice_items(
+        invoice_id, item_name, quantity, unit_price, total_price
+    )
+    SELECT
+        v_invoice_id,
+        item_name,
+        quantity,
+        unit_price,
+        total_price
+    FROM purchase_order_items
+    WHERE po_id = in_po_id;
+
+    RETURN v_invoice_id;
+END;
+$$;
+
+
+ALTER FUNCTION public.generate_invoice(in_po_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 264 (class 1255 OID 128716)
+-- Name: generate_purchase_order(uuid, uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.generate_purchase_order(in_quotation_id uuid, in_generated_by uuid) RETURNS uuid
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_po_id UUID;
+BEGIN
+
+    v_po_id := gen_random_uuid();
+
+    INSERT INTO purchase_orders(
+        id, po_number, quotation_id, vendor_id,
+        total_amount, status, generated_by
+    )
+    SELECT
+        v_po_id,
+        'PO-' || to_char(now(), 'YYYYMMDDHH24MISS'),
+        id,
+        vendor_id,
+        total_amount,
+        'GENERATED',
+        in_generated_by
+    FROM quotations
+    WHERE id = in_quotation_id;
+
+    INSERT INTO purchase_order_items(
+        po_id, item_name, quantity, unit_price, total_price
+    )
+    SELECT
+        v_po_id,
+        item_name,
+        quantity,
+        unit_price,
+        total_price
+    FROM quotation_items
+    WHERE quotation_id = in_quotation_id;
+
+    RETURN v_po_id;
+END;
+$$;
+
+
+ALTER FUNCTION public.generate_purchase_order(in_quotation_id uuid, in_generated_by uuid) OWNER TO postgres;
+
+--
+-- TOC entry 273 (class 1255 OID 128725)
+-- Name: get_approval_history(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_approval_history(in_quotation_id uuid) RETURNS TABLE(approval_id uuid, approver_name text, action character varying, remarks text, approved_at timestamp without time zone)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        a.id,
+        CONCAT(u.first_name,' ',u.last_name),
+        a.action,
+        a.remarks,
+        a.approved_at
+    FROM approvals a
+    JOIN users u
+        ON u.id = a.approver_id
+    WHERE a.quotation_id = in_quotation_id
+    ORDER BY a.approved_at;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_approval_history(in_quotation_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 268 (class 1255 OID 128719)
+-- Name: get_dashboard_summary(); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_dashboard_summary() RETURNS TABLE(rfq_count bigint, quotation_count bigint, po_count bigint, invoice_count bigint)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        (SELECT COUNT(*) FROM rfqs),
+        (SELECT COUNT(*) FROM quotations),
+        (SELECT COUNT(*) FROM purchase_orders),
+        (SELECT COUNT(*) FROM invoices);
+END;
+$$;
+
+
+ALTER FUNCTION public.get_dashboard_summary() OWNER TO postgres;
+
+--
+-- TOC entry 275 (class 1255 OID 128728)
+-- Name: get_invoice(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_invoice(in_invoice_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    result JSONB;
+BEGIN
+
+    SELECT jsonb_build_object(
+        'invoice', row_to_json(i),
+        'items',
+        (
+            SELECT jsonb_agg(row_to_json(ii))
+            FROM invoice_items ii
+            WHERE ii.invoice_id = i.id
+        )
+    )
+    INTO result
+    FROM invoices i
+    WHERE i.id = in_invoice_id;
+
+    RETURN result;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_invoice(in_invoice_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 277 (class 1255 OID 128730)
+-- Name: get_procurement_statistics(); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_procurement_statistics() RETURNS jsonb
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    result JSONB;
+BEGIN
+
+    SELECT jsonb_build_object(
+        'rfqs', (SELECT COUNT(*) FROM rfqs),
+        'quotations', (SELECT COUNT(*) FROM quotations),
+        'approved_quotations',
+            (SELECT COUNT(*)
+             FROM quotations
+             WHERE status='APPROVED'),
+        'purchase_orders',
+            (SELECT COUNT(*)
+             FROM purchase_orders),
+        'invoices',
+            (SELECT COUNT(*)
+             FROM invoices),
+        'vendors',
+            (SELECT COUNT(*)
+             FROM vendors
+             WHERE status='ACTIVE')
+    )
+    INTO result;
+
+    RETURN result;
+END;
+$$;
+
+
+ALTER FUNCTION public.get_procurement_statistics() OWNER TO postgres;
+
+--
+-- TOC entry 239 (class 1255 OID 128726)
+-- Name: get_purchase_order(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_purchase_order(in_po_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    result JSONB;
+BEGIN
+
+    SELECT jsonb_build_object(
+        'purchase_order', row_to_json(po),
+        'items',
+        (
+            SELECT jsonb_agg(row_to_json(i))
+            FROM purchase_order_items i
+            WHERE i.po_id = po.id
+        )
+    )
+    INTO result
+    FROM purchase_orders po
+    WHERE po.id = in_po_id;
+
+    RETURN result;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_purchase_order(in_po_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 274 (class 1255 OID 128727)
+-- Name: get_purchase_orders(); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_purchase_orders() RETURNS TABLE(po_id uuid, po_number character varying, vendor_name character varying, total_amount numeric, status character varying, created_at timestamp without time zone)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        po.id,
+        po.po_number,
+        v.company_name,
+        po.total_amount,
+        po.status,
+        po.created_at
+    FROM purchase_orders po
+    JOIN vendors v
+        ON v.id = po.vendor_id
+    ORDER BY po.created_at DESC;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_purchase_orders() OWNER TO postgres;
+
+--
+-- TOC entry 259 (class 1255 OID 128711)
+-- Name: get_rfq_details(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_rfq_details(in_rfq_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    result JSONB;
+BEGIN
+
+    SELECT jsonb_build_object(
+        'rfq', row_to_json(r),
+        'items', (
+            SELECT jsonb_agg(row_to_json(i))
+            FROM rfq_items i
+            WHERE i.rfq_id = r.id
+        ),
+        'vendors', (
+            SELECT jsonb_agg(row_to_json(v))
+            FROM rfq_vendor_assignments v
+            WHERE v.rfq_id = r.id
+        )
+    )
+    INTO result
+    FROM rfqs r
+    WHERE r.id = in_rfq_id;
+
+    RETURN result;
+END;
+$$;
+
+
+ALTER FUNCTION public.get_rfq_details(in_rfq_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 258 (class 1255 OID 128710)
+-- Name: get_rfq_list(); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_rfq_list() RETURNS TABLE(rfq_id uuid, rfq_number character varying, title character varying, status character varying, deadline_at timestamp without time zone)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        r.id,
+        r.rfq_number,
+        r.title,
+        r.status,
+        r.deadline_at
+    FROM rfqs r
+    ORDER BY r.created_at DESC;
+END;
+$$;
+
+
+ALTER FUNCTION public.get_rfq_list() OWNER TO postgres;
+
+--
+-- TOC entry 278 (class 1255 OID 128731)
+-- Name: get_spending_summary(); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_spending_summary() RETURNS TABLE(category_name character varying, total_spend numeric)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        vc.category_name,
+        COALESCE(SUM(po.total_amount),0)
+    FROM vendor_categories vc
+    LEFT JOIN vendors v
+        ON v.category_id = vc.id
+    LEFT JOIN purchase_orders po
+        ON po.vendor_id = v.id
+    GROUP BY vc.category_name
+    ORDER BY total_spend DESC;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_spending_summary() OWNER TO postgres;
+
+--
+-- TOC entry 280 (class 1255 OID 128733)
+-- Name: get_vendor_by_id(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_vendor_by_id(in_vendor_id uuid) RETURNS TABLE(id uuid, category_id uuid, company_name character varying, gst_number character varying, contact_person character varying, email character varying, phone character varying, address text, city character varying, state character varying, country character varying, rating numeric, status boolean, created_at timestamp without time zone, updated_at timestamp without time zone)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        v.id,
+        v.category_id,
+        v.company_name,
+        v.gst_number,
+        v.contact_person,
+        v.email,
+        v.phone,
+        v.address,
+        v.city,
+        v.state,
+        v.country,
+        v.rating,
+        v.status,
+        v.created_at,
+        v.updated_at
+    FROM vendors v
+    WHERE v.id = in_vendor_id;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_vendor_by_id(in_vendor_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 235 (class 1255 OID 128707)
+-- Name: get_vendor_categories(); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_vendor_categories() RETURNS TABLE(category_id uuid, category_name character varying, description text)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        v.id AS category_id,
+        v.category_name,
+        v.description
+    FROM vendor_categories v
+    ORDER BY v.created_at DESC;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_vendor_categories() OWNER TO postgres;
+
+--
+-- TOC entry 252 (class 1255 OID 128704)
+-- Name: get_vendor_category_by_id(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_vendor_category_by_id(in_category_id uuid) RETURNS TABLE(category_id uuid, category_name character varying, description text, status character varying)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        id,
+        category_name,
+        description,
+        status
+    FROM vendor_categories
+    WHERE id = in_category_id;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_vendor_category_by_id(in_category_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 276 (class 1255 OID 128729)
+-- Name: get_vendor_performance_report(); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_vendor_performance_report() RETURNS TABLE(vendor_id uuid, company_name character varying, total_quotations bigint, approved_quotations bigint, total_spend numeric, rating numeric)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        v.id,
+        v.company_name,
+        COUNT(q.id),
+        COUNT(CASE WHEN q.status='APPROVED' THEN 1 END),
+        COALESCE(SUM(po.total_amount),0),
+        v.rating
+    FROM vendors v
+    LEFT JOIN quotations q
+        ON q.vendor_id=v.id
+    LEFT JOIN purchase_orders po
+        ON po.vendor_id=v.id
+    GROUP BY
+        v.id,
+        v.company_name,
+        v.rating;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_vendor_performance_report() OWNER TO postgres;
+
+--
+-- TOC entry 265 (class 1255 OID 128724)
+-- Name: get_vendor_quotations(uuid); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_vendor_quotations(in_vendor_id uuid) RETURNS TABLE(quotation_id uuid, quotation_number character varying, rfq_number character varying, rfq_title character varying, total_amount numeric, delivery_days integer, status character varying, submitted_at timestamp without time zone)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        q.id,
+        q.quotation_number,
+        r.rfq_number,
+        r.title,
+        q.total_amount,
+        q.delivery_days,
+        q.status,
+        q.submitted_at
+    FROM quotations q
+    JOIN rfqs r
+        ON r.id = q.rfq_id
+    WHERE q.vendor_id = in_vendor_id
+    ORDER BY q.submitted_at DESC;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_vendor_quotations(in_vendor_id uuid) OWNER TO postgres;
+
+--
+-- TOC entry 270 (class 1255 OID 128721)
+-- Name: get_vendors(); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.get_vendors() RETURNS TABLE(id uuid, company_name character varying, category_id uuid, category_name character varying, gst_number character varying, contact_person character varying, email character varying, phone character varying, address text, city character varying, state character varying, country character varying, status boolean, rating numeric, created_at timestamp without time zone)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        v.id,
+        v.company_name,
+        v.category_id,
+        vc.category_name,
+		v.gst_number,
+		v.contact_person,
+        v.email,
+        v.phone,
+		v.address,
+        v.city,
+        v.state,
+		v.country,
+        v.status,
+        v.rating,
+        v.created_at
+    FROM vendors v
+    LEFT JOIN vendor_categories vc ON vc.id = v.category_id
+    ORDER BY v.created_at DESC;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.get_vendors() OWNER TO postgres;
+
+--
+-- TOC entry 245 (class 1255 OID 128700)
+-- Name: insert_vendor_category(character varying, text); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.insert_vendor_category(in_category_name character varying, in_description text) RETURNS TABLE(success boolean, message text, category_id uuid)
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_id uuid;
+BEGIN
+
+    -- duplicate check
+    IF EXISTS (
+        SELECT 1
+        FROM vendor_categories
+        WHERE LOWER(category_name) = LOWER(in_category_name)
+    ) THEN
+        RETURN QUERY SELECT false, 'Category already exists', NULL::uuid;
+        RETURN;
+    END IF;
+
+    INSERT INTO vendor_categories (category_name, description)
+    VALUES (in_category_name, in_description)
+    RETURNING id INTO v_id;
+
+    RETURN QUERY SELECT true, 'Category created successfully', v_id;
+END;
+$$;
+
+
+ALTER FUNCTION public.insert_vendor_category(in_category_name character varying, in_description text) OWNER TO postgres;
+
+--
+-- TOC entry 263 (class 1255 OID 128715)
+-- Name: reject_quotation(uuid, uuid, text); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.reject_quotation(in_quotation_id uuid, in_approver_id uuid, in_remarks text) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    INSERT INTO approvals(
+        rfq_id, quotation_id, approver_id,
+        action, remarks, approved_at, status
+    )
+    SELECT
+        rfq_id,
+        id,
+        in_approver_id,
+        'REJECTED',
+        in_remarks,
+        now(),
+        'REJECTED'
+    FROM quotations
+    WHERE id = in_quotation_id;
+
+    UPDATE quotations
+    SET status = 'REJECTED'
+    WHERE id = in_quotation_id;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.reject_quotation(in_quotation_id uuid, in_approver_id uuid, in_remarks text) OWNER TO postgres;
+
+--
+-- TOC entry 267 (class 1255 OID 128718)
+-- Name: send_invoice_email(uuid, text); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.send_invoice_email(in_invoice_id uuid, in_email text) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    INSERT INTO email_queue(
+        recipient_email, subject, body, status
+    )
+    SELECT
+        in_email,
+        'Invoice Generated',
+        'Your invoice has been generated.',
+        'PENDING';
+
+    UPDATE invoices
+    SET emailed_at = now(),
+        status = 'SENT'
+    WHERE id = in_invoice_id;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.send_invoice_email(in_invoice_id uuid, in_email text) OWNER TO postgres;
+
+--
+-- TOC entry 260 (class 1255 OID 128712)
+-- Name: submit_quotation(uuid, uuid, integer, text, jsonb); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.submit_quotation(in_rfq_id uuid, in_vendor_id uuid, in_delivery_days integer, in_notes text, in_items jsonb) RETURNS uuid
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_quotation_id UUID;
+    v_total NUMERIC := 0;
+BEGIN
+
+    v_quotation_id := gen_random_uuid();
+
+    INSERT INTO quotations(
+        id, quotation_number, rfq_id, vendor_id,
+        delivery_days, notes, total_amount, status, submitted_at
+    )
+    VALUES (
+        v_quotation_id,
+        'QUO-' || to_char(now(), 'YYYYMMDDHH24MISS'),
+        in_rfq_id,
+        in_vendor_id,
+        in_delivery_days,
+        in_notes,
+        0,
+        'SUBMITTED',
+        now()
+    );
+
+    INSERT INTO quotation_items(
+        quotation_id, item_name, quantity, unit_price, total_price
+    )
+    SELECT
+        v_quotation_id,
+        value->>'item_name',
+        (value->>'quantity')::NUMERIC,
+        (value->>'unit_price')::NUMERIC,
+        ((value->>'quantity')::NUMERIC * (value->>'unit_price')::NUMERIC)
+    FROM jsonb_array_elements(in_items);
+
+    -- update total
+    SELECT SUM(total_price)
+    INTO v_total
+    FROM quotation_items
+    WHERE quotation_id = v_quotation_id;
+
+    UPDATE quotations
+    SET total_amount = v_total
+    WHERE id = v_quotation_id;
+
+    RETURN v_quotation_id;
+END;
+$$;
+
+
+ALTER FUNCTION public.submit_quotation(in_rfq_id uuid, in_vendor_id uuid, in_delivery_days integer, in_notes text, in_items jsonb) OWNER TO postgres;
+
+--
+-- TOC entry 272 (class 1255 OID 128723)
+-- Name: update_quotation(uuid, integer, text, jsonb); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.update_quotation(in_quotation_id uuid, in_delivery_days integer, in_notes text, in_items jsonb) RETURNS boolean
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_total NUMERIC;
+BEGIN
+
+    UPDATE quotations
+    SET
+        delivery_days = in_delivery_days,
+        notes = in_notes
+    WHERE id = in_quotation_id;
+
+    DELETE FROM quotation_items
+    WHERE quotation_id = in_quotation_id;
+
+    INSERT INTO quotation_items(
+        quotation_id,
+        item_name,
+        quantity,
+        unit_price,
+        total_price
+    )
+    SELECT
+        in_quotation_id,
+        value->>'item_name',
+        (value->>'quantity')::NUMERIC,
+        (value->>'unit_price')::NUMERIC,
+        ((value->>'quantity')::NUMERIC *
+         (value->>'unit_price')::NUMERIC)
+    FROM jsonb_array_elements(in_items);
+
+    SELECT COALESCE(SUM(total_price),0)
+    INTO v_total
+    FROM quotation_items
+    WHERE quotation_id = in_quotation_id;
+
+    UPDATE quotations
+    SET total_amount = v_total
+    WHERE id = in_quotation_id;
+
+    RETURN TRUE;
+END;
+$$;
+
+
+ALTER FUNCTION public.update_quotation(in_quotation_id uuid, in_delivery_days integer, in_notes text, in_items jsonb) OWNER TO postgres;
+
+--
+-- TOC entry 271 (class 1255 OID 128722)
+-- Name: update_rfq(uuid, character varying, text, timestamp without time zone, text, character varying); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.update_rfq(in_rfq_id uuid, in_title character varying, in_description text, in_deadline timestamp without time zone, in_attachment_url text, in_status character varying) RETURNS boolean
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    UPDATE rfqs
+    SET
+        title = in_title,
+        description = in_description,
+        deadline_at = in_deadline,
+        attachment_url = in_attachment_url,
+        status = in_status,
+        created_at = created_at
+    WHERE id = in_rfq_id;
+
+    RETURN FOUND;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.update_rfq(in_rfq_id uuid, in_title character varying, in_description text, in_deadline timestamp without time zone, in_attachment_url text, in_status character varying) OWNER TO postgres;
+
+--
+-- TOC entry 255 (class 1255 OID 128699)
+-- Name: update_vendor(uuid, uuid, character varying, character varying, character varying, character varying, character varying, text, character varying, boolean, character varying); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.update_vendor(in_vendor_id uuid, in_category_id uuid, in_company_name character varying, in_gst_number character varying, in_contact_person character varying, in_email character varying, in_phone character varying, in_address text, in_city character varying, in_state boolean, in_country character varying) RETURNS TABLE(success boolean, message text)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    IF NOT EXISTS (SELECT 1 FROM vendors WHERE id = in_vendor_id) THEN
+        RETURN QUERY SELECT false, 'Vendor not found';
+        RETURN;
+    END IF;
+
+    UPDATE vendors
+    SET
+        category_id = in_category_id,
+        company_name = in_company_name,
+        gst_number = in_gst_number,
+        contact_person = in_contact_person,
+        email = LOWER(in_email),
+        phone = in_phone,
+        address = in_address,
+        city = in_city,
+        state = in_state,
+        country = in_country,
+        updated_at = now()
+    WHERE id = in_vendor_id;
+
+    RETURN QUERY SELECT true, 'Vendor updated successfully';
+
+END;
+$$;
+
+
+ALTER FUNCTION public.update_vendor(in_vendor_id uuid, in_category_id uuid, in_company_name character varying, in_gst_number character varying, in_contact_person character varying, in_email character varying, in_phone character varying, in_address text, in_city character varying, in_state boolean, in_country character varying) OWNER TO postgres;
+
+--
+-- TOC entry 237 (class 1255 OID 128701)
+-- Name: update_vendor_category(uuid, character varying, text); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.update_vendor_category(in_category_id uuid, in_category_name character varying, in_description text) RETURNS TABLE(success boolean, message text)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    IF NOT EXISTS (
+        SELECT 1 FROM vendor_categories WHERE id = in_category_id
+    ) THEN
+        RETURN QUERY SELECT false, 'Category not found';
+        RETURN;
+    END IF;
+
+    UPDATE vendor_categories
+    SET
+        category_name = in_category_name,
+        description = in_description,
+        updated_at = NOW()
+    WHERE id = in_category_id;
+
+    RETURN QUERY SELECT true, 'Category updated successfully';
+END;
+$$;
+
+
+ALTER FUNCTION public.update_vendor_category(in_category_id uuid, in_category_name character varying, in_description text) OWNER TO postgres;
+
+--
+-- TOC entry 234 (class 1255 OID 128686)
+-- Name: user_forgot_password(character varying); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.user_forgot_password(in_email character varying) RETURNS TABLE(user_id uuid, role_code character varying, first_name character varying, last_name character varying, email character varying, phone character varying)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        u.id,
+        u.role_code,
+        u.first_name,
+        u.last_name,
+        u.email,
+        u.phone
+    FROM users u
+    WHERE LOWER(u.email) = LOWER(in_email)
+      AND u.is_active = true;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'User not found';
+    END IF;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.user_forgot_password(in_email character varying) OWNER TO postgres;
+
+--
+-- TOC entry 238 (class 1255 OID 128688)
+-- Name: user_forgot_password_update_password(character varying, character varying, character varying); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.user_forgot_password_update_password(in_email character varying, in_password character varying, in_user_id character varying) RETURNS boolean
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_user_id uuid;
+BEGIN
+    -- 1️⃣ Validate user
+    SELECT id
+    INTO v_user_id
+    FROM users
+    WHERE email = in_email
+      AND id = in_user_id::uuid;
+
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Wrong Email ID or User ID'
+        USING ERRCODE = '22222';
+    END IF;
+
+    -- 2️⃣ Update password
+    UPDATE users
+    SET password_hash = in_password
+    WHERE id = v_user_id;
+
+    RETURN true;
+END;
+$$;
+
+
+ALTER FUNCTION public.user_forgot_password_update_password(in_email character varying, in_password character varying, in_user_id character varying) OWNER TO postgres;
+
+--
+-- TOC entry 236 (class 1255 OID 128687)
+-- Name: user_forgot_password_verify(character varying); Type: FUNCTION; Schema: public; Owner: postgres
+--
+
+CREATE FUNCTION public.user_forgot_password_verify(_email_or_phone character varying) RETURNS TABLE(user_id uuid, role_code character varying, first_name character varying, last_name character varying, user_email character varying, user_phone character varying, is_active boolean)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+
+    RETURN QUERY
+    SELECT
+        u.id,
+        u.role_code,
+        u.first_name,
+        u.last_name,
+        u.email,
+        u.phone,
+        u.is_active
+    FROM users u
+    WHERE
+        LOWER(u.email) = LOWER(_email_or_phone)
+        OR u.phone = _email_or_phone;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Invalid email or phone number';
+    END IF;
+
+END;
+$$;
+
+
+ALTER FUNCTION public.user_forgot_password_verify(_email_or_phone character varying) OWNER TO postgres;
+
+SET default_tablespace = '';
+
+SET default_table_access_method = heap;
+
+--
+-- TOC entry 230 (class 1259 OID 128662)
+-- Name: activity_logs; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.activity_logs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    module_name character varying(100),
+    record_id uuid,
+    action character varying(100),
+    actor_id uuid,
+    old_data jsonb,
+    new_data jsonb,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.activity_logs OWNER TO postgres;
+
+--
+-- TOC entry 224 (class 1259 OID 128616)
+-- Name: approvals; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.approvals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    rfq_id uuid,
+    quotation_id uuid,
+    approver_id uuid,
+    action character varying(50),
+    remarks text,
+    approved_at timestamp without time zone,
+    status character varying(50)
+);
+
+
+ALTER TABLE public.approvals OWNER TO postgres;
+
+--
+-- TOC entry 231 (class 1259 OID 128671)
+-- Name: email_queue; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.email_queue (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    recipient_email text,
+    subject text,
+    body text,
+    status character varying(50),
+    attempts integer DEFAULT 0,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.email_queue OWNER TO postgres;
+
+--
+-- TOC entry 228 (class 1259 OID 128646)
+-- Name: invoice_items; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.invoice_items (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    invoice_id uuid,
+    item_name character varying(255),
+    quantity numeric(18,2),
+    unit_price numeric(18,2),
+    total_price numeric(18,2)
+);
+
+
+ALTER TABLE public.invoice_items OWNER TO postgres;
+
+--
+-- TOC entry 227 (class 1259 OID 128637)
+-- Name: invoices; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.invoices (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    invoice_number character varying(50),
+    po_id uuid,
+    vendor_id uuid,
+    subtotal numeric(18,2),
+    tax_amount numeric(18,2),
+    grand_total numeric(18,2),
+    status character varying(50),
+    pdf_url text,
+    emailed_at timestamp without time zone,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.invoices OWNER TO postgres;
+
+--
+-- TOC entry 229 (class 1259 OID 128652)
+-- Name: notifications; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.notifications (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid,
+    title character varying(255),
+    message text,
+    type character varying(50),
+    is_read boolean DEFAULT false,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.notifications OWNER TO postgres;
+
+--
+-- TOC entry 226 (class 1259 OID 128631)
+-- Name: purchase_order_items; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.purchase_order_items (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    po_id uuid,
+    item_name character varying(255),
+    quantity numeric(18,2),
+    unit_price numeric(18,2),
+    total_price numeric(18,2)
+);
+
+
+ALTER TABLE public.purchase_order_items OWNER TO postgres;
+
+--
+-- TOC entry 225 (class 1259 OID 128624)
+-- Name: purchase_orders; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.purchase_orders (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    po_number character varying(50),
+    quotation_id uuid,
+    vendor_id uuid,
+    total_amount numeric(18,2),
+    status character varying(50),
+    generated_by uuid,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.purchase_orders OWNER TO postgres;
+
+--
+-- TOC entry 223 (class 1259 OID 128610)
+-- Name: quotation_items; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.quotation_items (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    quotation_id uuid,
+    item_name character varying(255),
+    quantity numeric(18,2),
+    unit_price numeric(18,2),
+    total_price numeric(18,2)
+);
+
+
+ALTER TABLE public.quotation_items OWNER TO postgres;
+
+--
+-- TOC entry 222 (class 1259 OID 128602)
+-- Name: quotations; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.quotations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    quotation_number character varying(50),
+    rfq_id uuid,
+    vendor_id uuid,
+    delivery_days integer,
+    notes text,
+    total_amount numeric(18,2),
+    status character varying(50),
+    submitted_at timestamp without time zone
+);
+
+
+ALTER TABLE public.quotations OWNER TO postgres;
+
+--
+-- TOC entry 220 (class 1259 OID 128587)
+-- Name: rfq_items; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.rfq_items (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    rfq_id uuid,
+    item_name character varying(255),
+    item_description text,
+    quantity numeric(18,2),
+    unit character varying(50)
+);
+
+
+ALTER TABLE public.rfq_items OWNER TO postgres;
+
+--
+-- TOC entry 221 (class 1259 OID 128595)
+-- Name: rfq_vendor_assignments; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.rfq_vendor_assignments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    rfq_id uuid,
+    vendor_id uuid,
+    invited_at timestamp without time zone DEFAULT now(),
+    status character varying(50)
+);
+
+
+ALTER TABLE public.rfq_vendor_assignments OWNER TO postgres;
+
+--
+-- TOC entry 219 (class 1259 OID 128578)
+-- Name: rfqs; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.rfqs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    rfq_number character varying(50),
+    title character varying(255),
+    description text,
+    deadline_at timestamp without time zone,
+    attachment_url text,
+    status character varying(50),
+    created_by uuid,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.rfqs OWNER TO postgres;
+
+--
+-- TOC entry 216 (class 1259 OID 128549)
+-- Name: user_sessions; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.user_sessions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid,
+    refresh_token text,
+    expires_at timestamp without time zone,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.user_sessions OWNER TO postgres;
+
+--
+-- TOC entry 215 (class 1259 OID 128536)
+-- Name: users; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.users (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    role_code character varying(50),
+    first_name character varying(100),
+    last_name character varying(100),
+    email character varying(255),
+    phone character varying(20),
+    password_hash text,
+    is_active boolean DEFAULT true,
+    created_at timestamp without time zone DEFAULT now(),
+    updated_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.users OWNER TO postgres;
+
+--
+-- TOC entry 217 (class 1259 OID 128558)
+-- Name: vendor_categories; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.vendor_categories (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    category_name character varying(200),
+    description text,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.vendor_categories OWNER TO postgres;
+
+--
+-- TOC entry 218 (class 1259 OID 128567)
+-- Name: vendors; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.vendors (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    category_id uuid,
+    company_name character varying(255),
+    gst_number character varying(50),
+    contact_person character varying(255),
+    email character varying(255),
+    phone character varying(50),
+    address text,
+    city character varying(100),
+    state character varying(100),
+    country character varying(100),
+    rating numeric(5,2) DEFAULT 0,
+    created_at timestamp without time zone DEFAULT now(),
+    updated_at timestamp without time zone DEFAULT now(),
+    status boolean DEFAULT true
+);
+
+
+ALTER TABLE public.vendors OWNER TO postgres;
+
+--
+-- TOC entry 3533 (class 0 OID 128662)
+-- Dependencies: 230
+-- Data for Name: activity_logs; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.activity_logs (id, module_name, record_id, action, actor_id, old_data, new_data, created_at) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3527 (class 0 OID 128616)
+-- Dependencies: 224
+-- Data for Name: approvals; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.approvals (id, rfq_id, quotation_id, approver_id, action, remarks, approved_at, status) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3534 (class 0 OID 128671)
+-- Dependencies: 231
+-- Data for Name: email_queue; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.email_queue (id, recipient_email, subject, body, status, attempts, created_at) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3531 (class 0 OID 128646)
+-- Dependencies: 228
+-- Data for Name: invoice_items; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.invoice_items (id, invoice_id, item_name, quantity, unit_price, total_price) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3530 (class 0 OID 128637)
+-- Dependencies: 227
+-- Data for Name: invoices; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.invoices (id, invoice_number, po_id, vendor_id, subtotal, tax_amount, grand_total, status, pdf_url, emailed_at, created_at) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3532 (class 0 OID 128652)
+-- Dependencies: 229
+-- Data for Name: notifications; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.notifications (id, user_id, title, message, type, is_read, created_at) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3529 (class 0 OID 128631)
+-- Dependencies: 226
+-- Data for Name: purchase_order_items; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.purchase_order_items (id, po_id, item_name, quantity, unit_price, total_price) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3528 (class 0 OID 128624)
+-- Dependencies: 225
+-- Data for Name: purchase_orders; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.purchase_orders (id, po_number, quotation_id, vendor_id, total_amount, status, generated_by, created_at) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3526 (class 0 OID 128610)
+-- Dependencies: 223
+-- Data for Name: quotation_items; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.quotation_items (id, quotation_id, item_name, quantity, unit_price, total_price) FROM stdin;
+b6f147e7-6c49-4e96-985d-29c00eea9654	bfe97a39-83a1-4e1b-b692-09311fba8482	fsff	2.00	2.00	4.00
+2c95fe08-3f5d-463c-bc15-af4f39a82e97	a418fbb5-c8df-44f6-8dd2-9748f0d90214	fsff	2.00	2.00	4.00
+\.
+
+
+--
+-- TOC entry 3525 (class 0 OID 128602)
+-- Dependencies: 222
+-- Data for Name: quotations; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.quotations (id, quotation_number, rfq_id, vendor_id, delivery_days, notes, total_amount, status, submitted_at) FROM stdin;
+bfe97a39-83a1-4e1b-b692-09311fba8482	QUO-20260606120905	b2985426-ae45-4456-944a-43caf37112c6	56370884-fb33-4e57-ae83-6426846cf341	7	Request Taxes: 20 days net. Delivery direct to site cargo docks.	4.00	SUBMITTED	2026-06-06 12:09:05.659542
+a418fbb5-c8df-44f6-8dd2-9748f0d90214	QUO-20260606121043	b2985426-ae45-4456-944a-43caf37112c6	56370884-fb33-4e57-ae83-6426846cf341	7	Request Taxes: 20 days net. Delivery direct to site cargo docks.	4.00	SUBMITTED	2026-06-06 12:10:43.413649
+\.
+
+
+--
+-- TOC entry 3523 (class 0 OID 128587)
+-- Dependencies: 220
+-- Data for Name: rfq_items; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.rfq_items (id, rfq_id, item_name, item_description, quantity, unit) FROM stdin;
+62f9926f-975a-4e8c-b0ef-57602b74820e	f473e00a-fd1c-42fd-8c30-eb4d819e0fa8	Ergonomic Chairs	\N	15.00	NOS
+f754ae7c-93bc-493b-99f7-a1fcd65468d6	f473e00a-fd1c-42fd-8c30-eb4d819e0fa8	Standing Desks	\N	5.00	NOS
+f570b044-85f8-4d5c-b276-436b7ea74a53	5bdfaaf6-a896-464f-8967-2a620ba7876f	Ergonomic Chairs	\N	15.00	NOS
+b32ba0c9-caaa-401d-8b8b-d13d33255d27	5bdfaaf6-a896-464f-8967-2a620ba7876f	Standing Desks	\N	5.00	NOS
+9d988fcd-a65f-4d7d-9a07-998eef56cfe9	370cf90a-f61a-4b38-b9b2-a544bb4a63d1	fsff	\N	2.00	KGS
+a16556bb-164d-4b44-a876-9eabd3693671	510466d1-667e-48e4-b7ec-0d9dfd7fd6ac	fsff	\N	2.00	KGS
+d508f598-8472-41d6-918f-cb72369a14a2	b2985426-ae45-4456-944a-43caf37112c6	fsff	\N	2.00	KGS
+2b252f53-d825-417b-a4be-b2d7a0de904f	e19938a4-a5ed-48b1-b21e-6011745424ad	fsff	\N	2.00	KGS
+1eac7ed5-8723-4b0c-a73f-3873c0861af5	b7ceee7d-9651-40eb-8bee-5ff431dfa5ab	fsff	\N	2.00	KGS
+bb99900f-e304-44a3-a02a-2b0c4cf9ad36	14914915-7b3c-4bcf-ad71-8f2998b1deaa	fsff	\N	2.00	KGS
+22fca783-dd50-477b-a04d-69f3f6bf9665	e6e4bc36-f6e5-4b1d-adfd-ebf78a49b0f0	fsff	\N	2.00	KGS
+fe305e32-b7ce-4e51-8e05-b7a0bdfe880c	6c4f9e17-e0a0-4f55-8f51-df606ef3f0d8	fsff	\N	2.00	KGS
+\.
+
+
+--
+-- TOC entry 3524 (class 0 OID 128595)
+-- Dependencies: 221
+-- Data for Name: rfq_vendor_assignments; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.rfq_vendor_assignments (id, rfq_id, vendor_id, invited_at, status) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3522 (class 0 OID 128578)
+-- Dependencies: 219
+-- Data for Name: rfqs; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.rfqs (id, rfq_number, title, description, deadline_at, attachment_url, status, created_by, created_at) FROM stdin;
+f473e00a-fd1c-42fd-8c30-eb4d819e0fa8	RFQ-20260606111403	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:14:03.721778
+5bdfaaf6-a896-464f-8967-2a620ba7876f	RFQ-20260606111629	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:16:29.734938
+370cf90a-f61a-4b38-b9b2-a544bb4a63d1	RFQ-20260606112157	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:21:57.159771
+510466d1-667e-48e4-b7ec-0d9dfd7fd6ac	RFQ-20260606112518	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:25:18.489972
+b2985426-ae45-4456-944a-43caf37112c6	RFQ-20260606112525	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:25:25.048336
+e19938a4-a5ed-48b1-b21e-6011745424ad	RFQ-20260606112615	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:26:15.799551
+b7ceee7d-9651-40eb-8bee-5ff431dfa5ab	RFQ-20260606112630	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:26:30.228663
+14914915-7b3c-4bcf-ad71-8f2998b1deaa	RFQ-20260606112652	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:26:52.90388
+e6e4bc36-f6e5-4b1d-adfd-ebf78a49b0f0	RFQ-20260606112702	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:27:02.443872
+6c4f9e17-e0a0-4f55-8f51-df606ef3f0d8	RFQ-20260606112717	Office Furniture Procurement Q3	Ergonomic chairs and standing desks for 2nd floor	2026-06-15 00:00:00		DRAFT	56370884-fb33-4e57-ae83-6426846cf341	2026-06-06 11:27:17.761151
+\.
+
+
+--
+-- TOC entry 3519 (class 0 OID 128549)
+-- Dependencies: 216
+-- Data for Name: user_sessions; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.user_sessions (id, user_id, refresh_token, expires_at, created_at) FROM stdin;
+\.
+
+
+--
+-- TOC entry 3518 (class 0 OID 128536)
+-- Dependencies: 215
+-- Data for Name: users; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.users (id, role_code, first_name, last_name, email, phone, password_hash, is_active, created_at, updated_at) FROM stdin;
+60fc92ff-c4d7-4c0d-9437-0d483607439b	OFFICER	Malviya	Krish	test@gmail.com	9726184952	$2b$10$KPOgVjnbEuS0rfo2qOT6VeN8nuT0guoftJeSPi6e6EbDZUKlnIxWe	t	2026-06-06 07:17:46.53434	2026-06-06 07:17:46.53434
+56370884-fb33-4e57-ae83-6426846cf341	OFFICER	Yash	Goswami	yashgoswami16102004@gmail.com	9558993208	$2b$10$epXhqgslBVTcMqLNXNEDzeKguZ0/AI1k2zAl3pNEtYfISColkvPdq	t	2026-06-06 07:01:36.543933	2026-06-06 07:01:36.543933
+\.
+
+
+--
+-- TOC entry 3520 (class 0 OID 128558)
+-- Dependencies: 217
+-- Data for Name: vendor_categories; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.vendor_categories (id, category_name, description, created_at) FROM stdin;
+0eaf95fa-d194-4035-973f-c612c7a7ec48	Electronics	Electronic items	2026-06-06 09:19:01.380877
+2dc5aea1-eab4-49ce-8fbf-04dd1904f964	Furniture	Office & home furniture	2026-06-06 09:19:11.60855
+54cfd2c4-fecf-4bb3-b705-4cab407ccce3	Stationery	Office supplies	2026-06-06 09:19:17.930914
+ecd3c296-7f10-4afb-932b-8cfb80eb69e1	Food	Food supplies	2026-06-06 09:19:17.930914
+5357a6af-8076-45e6-baf8-c5414e51f921	Transport	Logistics & transport	2026-06-06 09:19:17.930914
+\.
+
+
+--
+-- TOC entry 3521 (class 0 OID 128567)
+-- Dependencies: 218
+-- Data for Name: vendors; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.vendors (id, category_id, company_name, gst_number, contact_person, email, phone, address, city, state, country, rating, created_at, updated_at, status) FROM stdin;
+3cdab677-a5ed-4763-9975-cbfaa5a71560	ecd3c296-7f10-4afb-932b-8cfb80eb69e1	SHREE	GERG	Malviya Krish	geww@gmail.com	9849848498	Astmangal Residency	Ahmedbad	Gujarat	India	0.00	2026-06-06 09:50:01.39724	2026-06-06 10:24:45.084535	t
+\.
+
+
+--
+-- TOC entry 3372 (class 2606 OID 128670)
+-- Name: activity_logs activity_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.activity_logs
+    ADD CONSTRAINT activity_logs_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3360 (class 2606 OID 128623)
+-- Name: approvals approvals_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.approvals
+    ADD CONSTRAINT approvals_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3374 (class 2606 OID 128680)
+-- Name: email_queue email_queue_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.email_queue
+    ADD CONSTRAINT email_queue_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3368 (class 2606 OID 128651)
+-- Name: invoice_items invoice_items_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.invoice_items
+    ADD CONSTRAINT invoice_items_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3366 (class 2606 OID 128645)
+-- Name: invoices invoices_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.invoices
+    ADD CONSTRAINT invoices_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3370 (class 2606 OID 128661)
+-- Name: notifications notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.notifications
+    ADD CONSTRAINT notifications_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3364 (class 2606 OID 128636)
+-- Name: purchase_order_items purchase_order_items_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.purchase_order_items
+    ADD CONSTRAINT purchase_order_items_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3362 (class 2606 OID 128630)
+-- Name: purchase_orders purchase_orders_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.purchase_orders
+    ADD CONSTRAINT purchase_orders_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3358 (class 2606 OID 128615)
+-- Name: quotation_items quotation_items_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.quotation_items
+    ADD CONSTRAINT quotation_items_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3356 (class 2606 OID 128609)
+-- Name: quotations quotations_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.quotations
+    ADD CONSTRAINT quotations_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3352 (class 2606 OID 128594)
+-- Name: rfq_items rfq_items_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.rfq_items
+    ADD CONSTRAINT rfq_items_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3354 (class 2606 OID 128601)
+-- Name: rfq_vendor_assignments rfq_vendor_assignments_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.rfq_vendor_assignments
+    ADD CONSTRAINT rfq_vendor_assignments_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3350 (class 2606 OID 128586)
+-- Name: rfqs rfqs_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.rfqs
+    ADD CONSTRAINT rfqs_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3344 (class 2606 OID 128557)
+-- Name: user_sessions user_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.user_sessions
+    ADD CONSTRAINT user_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3340 (class 2606 OID 128548)
+-- Name: users users_email_key; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_email_key UNIQUE (email);
+
+
+--
+-- TOC entry 3342 (class 2606 OID 128546)
+-- Name: users users_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3346 (class 2606 OID 128566)
+-- Name: vendor_categories vendor_categories_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.vendor_categories
+    ADD CONSTRAINT vendor_categories_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3348 (class 2606 OID 128577)
+-- Name: vendors vendors_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.vendors
+    ADD CONSTRAINT vendors_pkey PRIMARY KEY (id);
+
+
+-- Completed on 2026-06-06 12:14:51 UTC
+
+--
+-- PostgreSQL database dump complete
+--
+

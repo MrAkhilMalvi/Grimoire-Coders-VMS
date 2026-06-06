@@ -6,13 +6,14 @@ const APIError = require("../helpers/APIError");
 const redisClient = require("../../config/redis.mjs").default;
 // const axios = require("axios");
 
+//5 day expire otp validation
 let saltRounds = 10;
 const email ="shreekesharworld12@gmail.com"; //config.get("App.email");
 const configenv = 'development';//config.get("App.config");
 
 // ENV variables
-const MAIL_USER = "shreekesharworld12@gmail.com"; // email.MAIL_USER;
-const MAIL_PASS = "ldgi wegn mrdz vrbg"; // email.MAIL_PASS;
+const MAIL_USER = process.env.MAIL_USER; // email.MAIL_USER;
+const MAIL_PASS = process.env.MAIL_PASS; // email.MAIL_PASS;
 
 const transporter = nodemailer.createTransport({
   service: "gmail",

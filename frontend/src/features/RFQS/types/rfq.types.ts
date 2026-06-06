@@ -1,18 +1,31 @@
-export interface RFQLineItem {
-  id: string;
-  item: string;
-  qty: number;
-  unit: string;
+export interface RFQItem {
+  item_name: string;
+  quantity: number;
+  unit?: string;
+  description?: string;
 }
 
-export interface RFQ {
-  id: string;
+export interface AddRFQPayload {
   title: string;
-  category: string;
-  deadline: string;
   description: string;
-  lineItems: RFQLineItem[];
-  assignedVendors: string[];
-  status: "Draft" | "Published";
-  createdAt: string;
+  deadline: string;
+  attachment_url?: string;
+  items: RFQItem[];
+}
+
+export interface UpdateRFQPayload {
+  title: string;
+  description: string;
+  deadline: string;
+  attachment_url?: string;
+  items: RFQItem[];
+}
+
+export interface AssignVendorPayload {
+  rfq_id: string;
+  vendor_id: string[];
+}
+
+export interface RFQDetailsPayload {
+  rfq_id: string;
 }

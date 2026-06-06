@@ -12,13 +12,13 @@ async function create_rfq(req, res, next) {
         const { title, description, deadline, attachment_url ,items } = req.body;
 
         const result = await pgClient.query(
-            "SELECT * FROM create_rfq($1, $2, $3, $4, $5, $6 :: jsonb)",
+            "SELECT * FROM create_rfq($1, $2, $3, $4, $5, $6 :: jsonb)AS rfq_id",
             [title, description, deadline, attachment_url, created_by, JSON.stringify(items)]
         );
 
         res.status(201).json({
             success: true,
-            data: result.rows[0],
+            rfq_id: result.rows[0].rfq_id,
         });
     } catch (error) {
         next(error);
@@ -47,11 +47,12 @@ async function update_rfq(req, res, next) {
 
 async function assign_vendor_to_rfq(req, res, next) {
     try {
-        const { vendor_id } = req.body;
+        const { vendor_id, rfq_id } = req.body;
+        console.log("Assigning vendor to RFQ:", { vendor_id, rfq_id });
 
         const result = await pgClient.query(
-            "SELECT * FROM assign_vendor_to_rfq($1)",
-            [vendor_id]
+            "SELECT * FROM assign_vendor_to_rfq($1, $2)",
+            [rfq_id, vendor_id]
         );
 
         res.status(200).json({

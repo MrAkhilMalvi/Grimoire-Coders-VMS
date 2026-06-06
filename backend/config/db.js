@@ -3,6 +3,7 @@
 const config = require('config');
 const pg = require('pg');
 const dbError = require('./dbError');
+require("dotenv").config();
 
 // ============================================
 // Get Database Configuration
@@ -16,11 +17,11 @@ let isConfigured = false;
 
 try {
   // Try to get from config (works for both dev and prod via custom-environment-variables.json)
-  dbHost = "192.168.0.65";//config.get('App.db.host');
-  dbPort = "5434";//parseInt(config.get('App.db.port'), 10);
-  dbUser =  "postgres" ;//config.get('App.db.user');
-  dbPassword = "shree"; //config.get('App.db.password');
-  dbName = "vendor_bridge_system"; //config.get('App.db.name');
+  dbHost = process.env.DB_HOST;//config.get('App.db.host');
+  dbPort = process.env.DB_PORT;//parseInt(config.get('App.db.port'), 10);
+  dbUser = process.env.DB_USER;//config.get('App.db.user');
+  dbPassword = process.env.DB_PASSWORD; //config.get('App.db.password');
+  dbName = process.env.DB_NAME; //config.get('App.db.name');
   
   if (dbHost && !isNaN(dbPort) && dbPort > 0 && dbUser && dbPassword && dbName) {
     isConfigured = true;
