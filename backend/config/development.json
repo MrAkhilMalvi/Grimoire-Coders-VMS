@@ -1,0 +1,22 @@
+{
+  "App": {
+    "config": {
+      "port": 3000,
+      "jwtSecret": "Lionking9"
+    },
+    "db": {
+      "host": "192.168.0.65",
+      "port": "5434",
+      "user": "postgres",
+      "password": "shree",
+      "name": "vendor_bridge_system"
+      },
+    "redis": {
+      "host": "192.168.0.65",
+      "port": "6379"
+    },
+    "session": {
+      "secret": "Lionking9"
+    }
+  }
+}
