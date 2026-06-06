@@ -1,4 +1,4 @@
-export const AUTH_ENDPOINTS = {
+export const ENDPOINTS = {
   auth: {
     signup: `/auth/signup`,
     login: `/auth/login`,
@@ -16,6 +16,15 @@ export const AUTH_ENDPOINTS = {
   dashboard: {
     dashboard: `/dashboard`,
   },
+
+  vendor: {
+    vendorAdd: `/vendor/add`,
+    vendorGet: `/vendor/list`,
+    vendorUpdate: `/vendor/update`,
+    vendorById: `/vendor/get/id`,
+    vendorStatus: `/vendor/change/status`,
+    categoryList:`/vendor/category/list`,
+  }
 
 };
 

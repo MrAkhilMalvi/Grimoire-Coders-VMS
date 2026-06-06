@@ -1,4 +1,4 @@
-import { AUTH_ENDPOINTS } from "@/providers/api/api-config";
+import { ENDPOINTS } from "@/providers/api/api-config";
 import axios from "@/providers/axios/axiosInstance";
 import {
   IEmail,
@@ -11,7 +11,7 @@ import toast from "react-hot-toast";
 export const forgotPassword = async (credentials: IEmail) => {
   try {
     const response = await axios.post(
-      AUTH_ENDPOINTS.forgotPassword.forgotPassword,
+      ENDPOINTS.forgotPassword.forgotPassword,
       credentials
     );
     return response.data;
@@ -23,7 +23,7 @@ export const forgotPassword = async (credentials: IEmail) => {
 export const verifyOTP = async (credentials: IOtp) => {
   try {
     const response = await axios.post(
-      AUTH_ENDPOINTS.forgotPassword.verifyOTP,
+      ENDPOINTS.forgotPassword.verifyOTP,
       credentials
     );
     return response.data;
@@ -36,7 +36,7 @@ export const resendOTP = async (email: string) => {
   try {
     const payload = { email };
     const response = await axios.post(
-      AUTH_ENDPOINTS.forgotPassword.resendOTP,
+      ENDPOINTS.forgotPassword.resendOTP,
       payload
     );
     return response.data;
@@ -49,7 +49,7 @@ export const resendOTP = async (email: string) => {
 export const setPassword = async (credentials: IPassword) => {
   try {
     const response = await axios.post(
-      AUTH_ENDPOINTS.forgotPassword.setPassword,
+      ENDPOINTS.forgotPassword.setPassword,
       credentials
     );
     return response.data;

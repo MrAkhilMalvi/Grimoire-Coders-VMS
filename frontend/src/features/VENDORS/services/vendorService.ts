@@ -1,62 +1,84 @@
-import { Vendor } from "../types/vendor.types";
+
+import { ENDPOINTS } from "@/providers/api/api-config";
+import axios from "@/providers/axios/axiosInstance";
+import { IAddVendor, IChangeVendorStatus, IGetVendorById, IUpdateVendor } from "../types/vendor.types";
 
 
-const LOCAL_STORAGE_KEY = "vendor_bridge_vendors";
+export const addVendor = async (payload: IAddVendor) => {
+  try {
+    const response = await axios.post(
+      ENDPOINTS.vendor.vendorAdd,
+      payload
+    );
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
 
-const initialVendors: Vendor[] = [
-  { 
-    id: "v-1", 
-    name: "Infra Supplying Pvt Ltd", 
-    category: "Constructions", 
-    gst: "29ABCDE1234F1Z0", 
-    contact: "+91 98765 43210", 
-    email: "info@infrasupply.com", 
-    address: "456 Industrial Estate, Surat, Gujarat", 
-    status: "Active" 
-  },
-  { 
-    id: "v-2", 
-    name: "Tech Core LTD", 
-    category: "IT Infrastructure", 
-    gst: "27ABCDE9876A2Z2", 
-    contact: "+91 95554 12345", 
-    email: "contact@techcore.co", 
-    address: "Tech Hub Tower, Bandra, Mumbai", 
-    status: "Active" 
-  },
-  { 
-    id: "v-3", 
-    name: "FastLog Transport Co.", 
-    category: "Logistics", 
-    gst: "24ABCDE5555A3Z3", 
-    contact: "+91 91112 33445", 
-    email: "dispatch@fastlog.in", 
-    address: "Logistic Yard Plaza, Pune, Maharashtra", 
-    status: "Blocked" 
-  },
-  { 
-    id: "v-4", 
-    name: "Global Woodworks", 
-    category: "Furniture", 
-    gst: "07ABCDE8888Z1Z9", 
-    contact: "+91 88887 77665", 
-    email: "orders@globalwood.com", 
-    address: "Woodcraft Warehouse, Okhla, Delhi NCR", 
-    status: "Pending" 
-  },
-];
+// Update Vendor
+export const updateVendor = async (payload: IUpdateVendor) => {
+  try {
+    const response = await axios.post(
+      ENDPOINTS.vendor.vendorUpdate,
+      payload
+    );
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
 
-export const vendorService = {
-  getVendors: (): Vendor[] => {
-    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!stored) {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(initialVendors));
-      return initialVendors;
-    }
-    return JSON.parse(stored);
-  },
-  
-  saveVendors: (vendors: Vendor[]): void => {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(vendors));
+// Get Vendor By Id
+export const getVendorById = async (
+  vendor_id: string
+) => {
+  try {
+    const response = await axios.post(
+      ENDPOINTS.vendor.vendorById,
+      { vendor_id }
+    );
+
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
+
+// Change Vendor Status
+export const changeVendorStatus = async (
+  payload: IChangeVendorStatus
+) => {
+  try {
+    const response = await axios.post(
+      ENDPOINTS.vendor.vendorStatus,
+      payload
+    );
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
+
+// Vendor List
+export const getVendors = async () => {
+  try {
+    const response = await axios.get(
+      ENDPOINTS.vendor.vendorGet
+    );
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
+  }
+};
+
+export const getCategories = async () => {
+  try {
+    const response = await axios.get(
+      ENDPOINTS.vendor.categoryList
+    );
+    return response.data;
+  } catch (error: any) {
+    throw error.response?.data || error.message;
   }
 };
